@@ -5,6 +5,11 @@ on:
     # Toda segunda-feira às 09:00 UTC (06:00 no horário de Brasília).
     - cron: "0 9 * * 1"
   workflow_dispatch:   # permite rodar manualmente pelo botão "Run workflow"
+    inputs:
+      forcar:
+        description: "Forçar publicação mesmo sem dados novos"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -32,7 +37,6 @@ jobs:
           set -e
           echo "=== Rodando o script ==="
           python gerar_dashboard.py
-
           echo "=== Procurando o index.html gerado ==="
           if [ -f index.html ]; then
             echo "OK: index.html está na raiz."
@@ -47,9 +51,10 @@ jobs:
             fi
           fi
 
-      # Publica APENAS se os dados mudaram (ignora só o horário de geração).
-      # Usa comparação por hash md5 — robusta e com log claro para diagnóstico.
-      - name: Publicar se houver atualização
+      # Publica se os dados mudaram OU se a opção "forcar" foi marcada.
+      - name: Publicar se houver atualização (ou se forçado)
+        env:
+          FORCAR: ${{ github.event.inputs.forcar }}
         run: |
           set -e
           git config user.name  "github-actions[bot]"
@@ -58,25 +63,23 @@ jobs:
           # Neutraliza o campo "gerado_em" (que muda a cada rodada) antes de comparar.
           NEUTRO='s/"gerado_em":[[:space:]]*"[^"]*"/"gerado_em":""/g'
 
-          # Hash da versão JÁ PUBLICADA (a que está no último commit).
           if git cat-file -e HEAD:index.html 2>/dev/null; then
             OLD_HASH="$(git show HEAD:index.html | sed "$NEUTRO" | md5sum | cut -d' ' -f1)"
           else
             OLD_HASH="nenhum-arquivo-anterior"
           fi
-
-          # Hash da versão RECÉM-GERADA (a que está no disco agora).
           NEW_HASH="$(sed "$NEUTRO" index.html | md5sum | cut -d' ' -f1)"
 
           echo "Hash publicado : $OLD_HASH"
           echo "Hash novo      : $NEW_HASH"
+          echo "Forçar         : ${FORCAR:-false}"
 
-          if [ "$OLD_HASH" = "$NEW_HASH" ]; then
+          if [ "$OLD_HASH" = "$NEW_HASH" ] && [ "${FORCAR}" != "true" ]; then
             echo "✅ Sem novidades: os dados não mudaram desde a última publicação."
           else
-            echo "🆕 Dados novos detectados! Publicando o dashboard atualizado..."
+            echo "🆕 Publicando o dashboard..."
             git add index.html
-            git commit -m "Atualiza dashboard Comex Stat (automatico) [skip ci]"
+            git commit -m "Atualiza dashboard Comex Stat (automatico)" || echo "Nada para commitar"
             git push
             echo "✅ Publicado com sucesso."
           fi
