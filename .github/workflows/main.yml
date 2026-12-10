@@ -5,11 +5,6 @@ on:
     # Toda segunda-feira às 09:00 UTC (06:00 no horário de Brasília).
     - cron: "0 9 * * 1"
   workflow_dispatch:   # permite rodar manualmente pelo botão "Run workflow"
-    inputs:
-      forcar:
-        description: "Forçar publicação mesmo sem dados novos"
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -29,10 +24,10 @@ jobs:
       - name: Instalar dependências
         run: pip install -r requirements.txt
 
-      # Roda o script e GARANTE que o index.html fique na raiz do repositório.
+      # Puxa TODOS os dados da API do Comex Stat e gera o index.html na raiz.
       - name: Gerar dashboard (puxar dados do Comex Stat)
         env:
-          COMEXSTAT_OUTDIR: ${{ github.workspace }}   # pede para salvar na raiz
+          COMEXSTAT_OUTDIR: ${{ github.workspace }}
         run: |
           set -e
           echo "=== Rodando o script ==="
@@ -51,35 +46,13 @@ jobs:
             fi
           fi
 
-      # Publica se os dados mudaram OU se a opção "forcar" foi marcada.
-      - name: Publicar se houver atualização (ou se forçado)
-        env:
-          FORCAR: ${{ github.event.inputs.forcar }}
+      # Publica SEMPRE (toda execução, manual ou agendada).
+      - name: Publicar dashboard (sempre)
         run: |
           set -e
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-
-          # Neutraliza o campo "gerado_em" (que muda a cada rodada) antes de comparar.
-          NEUTRO='s/"gerado_em":[[:space:]]*"[^"]*"/"gerado_em":""/g'
-
-          if git cat-file -e HEAD:index.html 2>/dev/null; then
-            OLD_HASH="$(git show HEAD:index.html | sed "$NEUTRO" | md5sum | cut -d' ' -f1)"
-          else
-            OLD_HASH="nenhum-arquivo-anterior"
-          fi
-          NEW_HASH="$(sed "$NEUTRO" index.html | md5sum | cut -d' ' -f1)"
-
-          echo "Hash publicado : $OLD_HASH"
-          echo "Hash novo      : $NEW_HASH"
-          echo "Forçar         : ${FORCAR:-false}"
-
-          if [ "$OLD_HASH" = "$NEW_HASH" ] && [ "${FORCAR}" != "true" ]; then
-            echo "✅ Sem novidades: os dados não mudaram desde a última publicação."
-          else
-            echo "🆕 Publicando o dashboard..."
-            git add index.html
-            git commit -m "Atualiza dashboard Comex Stat (automatico)" || echo "Nada para commitar"
-            git push
-            echo "✅ Publicado com sucesso."
-          fi
+          git add index.html
+          git commit -m "Atualiza dashboard Comex Stat ($(date -u +'%Y-%m-%d %H:%M UTC'))" --allow-empty
+          git push
+          echo "✅ Dashboard publicado com os dados recém-puxados da API."
